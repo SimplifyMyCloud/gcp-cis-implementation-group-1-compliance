@@ -117,6 +117,45 @@ Every pass finishes below 100% completion. REVIEW checks are undecided by design
 
 ---
 
+## If a run is interrupted
+
+**Almost always: nothing to clean up.** Results are filed into `audits/` only
+after every check has finished. Until then the run works inside a staging
+directory from `mktemp -d`, removed by an `EXIT` trap. Measured on a real run
+killed at check 19 of 86:
+
+| Interruption | `audits/` | Staging directory |
+|---|---|---|
+| `Ctrl-C` / `SIGTERM` | untouched | removed by the trap |
+| `kill -9`, crash, closed laptop | untouched | orphaned in `$TMPDIR`, 12K–350K |
+
+An orphaned staging directory is inert and the OS clears it in time. Do not
+blanket-delete `$TMPDIR/tmp.*` — `mktemp` uses that pattern for every program
+on the machine, not just this one.
+
+The one window that can leave a damaged target is an interruption **during
+filing**, which happens after the checks and takes seconds. A target caught
+there holds a report pack with no `results.json`, which scores normally in
+`compliance-score` and is absent from `safeguards`.
+
+So after any interrupted run, ask the tool rather than inspecting by hand:
+
+```bash
+./run-audit.sh --verify
+```
+
+It cross-checks every reading of completion against the per-check rows and
+reports any target missing its evidence. Exit 0 means the tree is sound.
+
+To start a target over, re-audit it — the run replaces the directory itself:
+
+```bash
+./run-audit.sh --project <project-id>
+```
+
+Deleting `audits/<...>` by hand is never required, and on a private clone where
+`audits/` is committed it throws away evidence git was keeping for you.
+
 ## Options
 
 | Flag | Use |

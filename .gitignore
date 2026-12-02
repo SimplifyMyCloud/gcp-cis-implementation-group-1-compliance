@@ -61,6 +61,17 @@ $RECYCLE.BIN/
 /audit-run.log
 /*.cis.json
 
+# rollup.go and compliance-report.go default their output to the working
+# directory. Run either by hand from the repo root and the report lands here
+# rather than in reports/ — carrying findings, and in a customer's clone their
+# findings. Anchored so the real copies under reports/ are unaffected.
+/remediation-plan.md
+/remediation-plan.csv
+/compliance-score.md
+/compliance-score.json
+/safeguards.md
+/safeguards.json
+
 # ---------------------------------------------------------------------------
 # Terraform
 # ---------------------------------------------------------------------------

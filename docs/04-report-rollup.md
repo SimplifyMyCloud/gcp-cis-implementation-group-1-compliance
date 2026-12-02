@@ -7,6 +7,15 @@ Compiles every run into one set of reports. Reads what is on disk; calls nothing
 ## Preflight
 
 ```bash
+./run-audit.sh --verify
+```
+
+Proves the completion metric agrees with itself before you trust it: each pack
+states its completion three times and only the per-check rows are the record.
+Exits non-zero if any reading disagrees, or if a target was filed without its
+evidence JSON.
+
+```bash
 ./run-audit.sh --incomplete
 ```
 

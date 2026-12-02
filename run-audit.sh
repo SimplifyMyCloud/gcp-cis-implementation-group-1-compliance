@@ -52,6 +52,7 @@ Usage: ./run-audit.sh --gcp-org [options]
        ./run-audit.sh --project ID ... | --projects FILE | --all  [options]
        ./run-audit.sh --review [TARGET]
        ./run-audit.sh --incomplete
+       ./run-audit.sh --verify
        ./run-audit.sh --interview
        ./run-audit.sh --compile
 
@@ -73,6 +74,11 @@ Options
                      114 questions, saved as you go, resumable.
   --incomplete       List every target below 100%, what is outstanding, and the
                      command to clear it. Those targets appear in no report.
+  --verify           Cross-check the completion metric: every pack states its
+                     completion three times, and this asserts all three agree
+                     with the per-check rows, which are the only record. Also
+                     reports a target filed without its results JSON. Exits
+                     non-zero on any disagreement. Reads only what is on disk.
   --compile          Build two report feeds: reports/gcp-org/ and
                      reports/gcp-projects/, six files each with the same
                      filenames. Counts the targets present in audits/; for
@@ -100,6 +106,7 @@ USAGE
 
 CONFIG="" ORG="${ORG_ID:-}" OUT="./audits" PROJECTS_FILE="" ALL=false SKIP="" PARALLEL=8
 DO_REVIEW=false REVIEW_TARGET="" DO_COMPILE=false DO_INTERVIEW=false DO_INCOMPLETE=false
+DO_VERIFY=false
 DO_ORG=false
 PROJECTS=()
 while [[ $# -gt 0 ]]; do
@@ -118,6 +125,7 @@ while [[ $# -gt 0 ]]; do
     --compile)  DO_COMPILE=true; shift ;;
     --interview) DO_INTERVIEW=true; shift ;;
     --incomplete) DO_INCOMPLETE=true; shift ;;
+    --verify)   DO_VERIFY=true; shift ;;
     -h|--help)  usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage; exit 2 ;;
   esac
@@ -127,7 +135,7 @@ die() { echo "run-audit: $*" >&2; exit 2; }
 
 # No arguments at all: show what is available rather than choose for them.
 if ! $DO_ORG && ! $DO_COMPILE && ! $DO_INTERVIEW && ! $DO_INCOMPLETE && ! $DO_REVIEW \
-   && ! $ALL && [[ ${#PROJECTS[@]} -eq 0 && -z "$PROJECTS_FILE" ]]; then
+   && ! $DO_VERIFY && ! $ALL && [[ ${#PROJECTS[@]} -eq 0 && -z "$PROJECTS_FILE" ]]; then
   usage
   exit 0
 fi
@@ -186,6 +194,25 @@ completion_of() {  # $1 report file — the completion percentage, or empty
 
 # Counted from the per-check rows for the same reason completion_of is: the
 # verdict-count table above them can report zeros over rows that are not.
+# What a pack claims about itself. Used only by --verify, to compare against
+# the rows; never to decide whether a target is finished.
+header_claim() {  # $1 report file — the SCORE header's completion figure
+  [[ -f "$1" ]] || return 0
+  grep -m1 -oE 'completion [0-9]+%' "$1" 2>/dev/null | grep -oE '[0-9]+' || true
+}
+
+table_claim() {  # $1 report file — completion derived from the verdict-count table
+  [[ -f "$1" ]] || return 0
+  awk -F'|' '
+    $2 ~ /^ *(PASS|FAIL|REVIEW|SKIP|N\/A|DENIED|ERROR) *$/ {
+      v = $2; gsub(/ /, "", v); n = $3 + 0
+      total += n
+      if (v == "PASS" || v == "FAIL" || v == "N/A") final += n
+    }
+    END { if (total > 0) print int(final * 100 / total) }
+  ' "$1"
+}
+
 outstanding_in() {  # $1 report file — "22 REVIEW, 2 ERROR" or empty
   [[ -f "$1" ]] || return 0
   awk -F'|' '
@@ -323,6 +350,46 @@ if $DO_COMPILE; then
 fi
 
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# --verify: prove the completion metric agrees with itself.
+#
+# A pack states its completion three times — the SCORE header, the verdict-count
+# table, and the per-check rows — and only the rows are the record. rollup.go
+# counts the rows, so everything else must match them. Three separate defects
+# came from a reader trusting a summary instead, each of which let an unfinished
+# target report as finished while every report silently excluded it. This
+# asserts the agreement rather than assuming it.
+# ---------------------------------------------------------------------------
+if $DO_VERIFY; then
+  cd "$(dirname "$0")"
+  [[ -d "$OUT" ]] || die "no results in $OUT — audit something first"
+  vn=0 vfail=0
+  printf '  %-30s %6s %6s %6s %5s  %s\n' TARGET ROWS HEADER TABLE JSON STATE
+  while IFS= read -r d; do
+    [[ -n "$d" ]] || continue
+    rep=$(report_in "$d"); [[ -n "$rep" ]] || continue
+    vn=$((vn + 1))
+    r=$(completion_of "$rep"); h=$(header_claim "$rep"); t=$(table_claim "$rep")
+    st=$(state_in "$d"); bad=""
+    [[ "$h" == "$r" ]] || bad="${bad}header "
+    [[ "$t" == "$r" ]] || bad="${bad}table "
+    [[ -n "$st" ]]     || bad="${bad}no-results-json "
+    if [[ -n "$bad" ]]; then vfail=$((vfail + 1)); note="MISMATCH: $bad"; else note="ok"; fi
+    printf '  %-30s %5s%% %5s%% %5s%% %5s  %s\n' "$(basename "$d")" \
+      "${r:-?}" "${h:-?}" "${t:-?}" "$([[ -n "$st" ]] && echo yes || echo NO)" "$note"
+  done < <(targets_under "$OUT")
+  echo
+  if [[ "$vfail" -gt 0 ]]; then
+    echo "  $vn target(s) checked, $vfail disagree."
+    echo "  A summary that contradicts the rows means the pack was written by a run"
+    echo "  that did not finish filing. Re-audit those targets: the rows are right,"
+    echo "  but the evidence behind them is incomplete."
+    exit 1
+  fi
+  echo "  $vn target(s) checked. Every reading of completion agrees with the rows."
+  exit 0
+fi
+
 if $DO_INCOMPLETE; then
   cd "$(dirname "$0")"
   [[ -d "$OUT" ]] || die "no results in $OUT — audit something first"
