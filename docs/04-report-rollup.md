@@ -47,6 +47,13 @@ reports/gcp-projects/   the same six
 
 `audits/` is the evidence; `reports/` is what you hand over.
 
+**Completion and estate coverage are different numbers.** Completion is how many
+of the targets read have a finished audit behind them — always knowable, because
+both figures come from the packs on disk. Estate coverage is those targets against
+the organization's real project count, which the kit cannot discover and will not
+guess; it is reported only when `-projects FILE` supplies the list, and the
+organization feed omits the row entirely because it audits no projects.
+
 | File | Contents |
 |---|---|
 | `remediation-plan.md` | One row per finding, with affected projects. Ranked by spread |

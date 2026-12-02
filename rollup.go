@@ -629,8 +629,13 @@ func buildScore(packs []packInfo, projectsTotal int, root string) scoreDoc {
 		// of drifting a point short, exactly as audit-run.go does per pass.
 		failPct = 100 - passPct
 	}
-	// Completion at organization scope is estate coverage, not check
-	// coverage: how many projects have a finished audit behind them.
+	// Completion is how many of the targets in hand have a finished audit
+	// behind them. It is always knowable, because both numbers come from the
+	// packs that were read. Estate coverage — those targets against the
+	// organization's true project count — is a different question needing a
+	// project list, so it lives in Coverage and is reported only when the
+	// list was supplied. Reporting coverage AS completion left the
+	// organization feed, which audits no projects, permanently "unknown".
 	cov := scoreCoverage{
 		ProjectsAudited: projects,
 		ProjectsCounted: countedProjects,
@@ -638,17 +643,14 @@ func buildScore(packs []packInfo, projectsTotal int, root string) scoreDoc {
 		TotalKnown:      projectsTotal > 0,
 	}
 	doc.Coverage = &cov
-	if cov.TotalKnown {
-		doc.Score = scorePct{Completion: pctOf(countedProjects, projectsTotal), Pass: passPct, Fail: failPct}
-	} else {
-		doc.Score = scorePct{Completion: -1, Pass: passPct, Fail: failPct}
-	}
+	doc.Score = scorePct{Completion: pctOf(counted, len(packs)), Pass: passPct, Fail: failPct}
 	return doc
 }
 
-// writeScore emits the score as JSON, markdown, or both. A completion of -1
-// at organization scope means the estate's project total was never supplied,
-// so coverage is not knowable — reported rather than guessed, because a
+// writeScore emits the score as JSON, markdown, or both. Completion is always
+// a real percentage: the targets read that have a finished audit. Estate
+// coverage is separate and is reported only when -projects supplied the
+// organization's project total — reported rather than guessed, because a
 // dashboard cannot tell a guessed 100% from a real one.
 func writeScore(mdPath, jsonPath string, packs []packInfo, projectsTotal int, root string) error {
 	doc := buildScore(packs, projectsTotal, root)
@@ -701,20 +703,26 @@ func renderScore(doc scoreDoc) string {
 	}
 
 	// Organization scope.
-	if doc.Coverage != nil && doc.Coverage.TotalKnown {
-		fmt.Fprintf(&b, "> **SCORE: completion %d%% · pass %d%% · fail %d%%**\n\n",
-			doc.Score.Completion, doc.Score.Pass, doc.Score.Fail)
-	} else {
-		fmt.Fprintf(&b, "> **SCORE: completion unknown · pass %d%% · fail %d%%**\n\n", doc.Score.Pass, doc.Score.Fail)
-	}
+	fmt.Fprintf(&b, "> **SCORE: completion %d%% · pass %d%% · fail %d%%**\n\n",
+		doc.Score.Completion, doc.Score.Pass, doc.Score.Fail)
 	b.WriteString("| | | |\n|---|---|---|\n")
-	if doc.Coverage != nil {
+	countedTargets := 0
+	for _, t := range doc.Targets {
+		if t.Counted {
+			countedTargets++
+		}
+	}
+	fmt.Fprintf(&b, "| **Completion** | **%d%%** | %d of %d target(s) read have a finished audit |\n",
+		doc.Score.Completion, countedTargets, len(doc.Targets))
+	// Estate coverage is a project question. The organization pass audits no
+	// projects, so the row would be noise there.
+	if doc.Coverage != nil && doc.Coverage.ProjectsAudited > 0 {
 		cov := *doc.Coverage
 		if cov.TotalKnown {
-			fmt.Fprintf(&b, "| **Completion** | **%d%%** | %d of %d projects in the organization have a finished audit |\n",
-				doc.Score.Completion, cov.ProjectsCounted, cov.ProjectsTotal)
+			fmt.Fprintf(&b, "| **Estate coverage** | **%d%%** | %d of %d projects in the organization have a finished audit |\n",
+				pctOf(cov.ProjectsCounted, cov.ProjectsTotal), cov.ProjectsCounted, cov.ProjectsTotal)
 		} else {
-			fmt.Fprintf(&b, "| **Completion** | **unknown** | %d project(s) finished; the organization's project total was not supplied (`-projects FILE`) |\n",
+			fmt.Fprintf(&b, "| **Estate coverage** | **unknown** | %d project(s) finished; the organization's project total was not supplied (`-projects FILE`) |\n",
 				cov.ProjectsCounted)
 		}
 	}
