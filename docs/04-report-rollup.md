@@ -18,7 +18,7 @@ Compiles every run into one set of reports. Reads what is on disk; calls nothing
 | no results JSON | the pack finished but the evidence was never written | re-audit — `--review` cannot help |
 | no report pack | the directory holds neither a pack nor results | re-audit |
 
-The completion figure is recounted from the pack's verdict table, never read from its own `completion N%` header: an interrupted audit can write a header claiming 100% over a table that still holds REVIEW or ERROR rows.
+The completion figure is counted from the pack's per-check rows — the same rows `rollup.go` counts — never from either summary above them. A pack states its completion three times: the `SCORE: completion N%` header, the verdict-count table, and the rows themselves. Only the rows are the record; both summaries can report a finished pass over rows that still hold REVIEW or ERROR.
 
 ```bash
 test -f audits/manual-answers.json && echo "interview done"

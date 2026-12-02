@@ -164,28 +164,40 @@ state_in() {  # $1 target directory — the results JSON inside it
   ls "$1"/evidence/results/*.json 2>/dev/null | head -1 || true
 }
 
-# Recounted from the verdict table, never read from the pack's own "completion
-# N%" header. An interrupted audit can write a header claiming 100% over a table
-# that still holds REVIEW or ERROR rows; trusting the header let such a target
-# read as finished here while rollup.go recounted it and dropped it from every
-# report. The arithmetic is rollup.go percents(): (PASS + N/A + FAIL) over every
-# verdict, truncating, so the two can no longer disagree.
+# Counted from the per-check rows, the same rows rollup.go counts in loadPacks,
+# because a pack states its completion three times and the two summaries can
+# both be wrong. The "SCORE: completion N%" header and the verdict-count table
+# are written above the rows they describe; either can claim a finished pass
+# over rows that still hold REVIEW or ERROR. Reading a summary is what let an
+# unfinished target report as 100% here while rollup.go counted the rows, scored
+# it 57%, and dropped it from every report. ORG and PROJECT rows belong to the
+# other pass and are listed but never counted, as rollup.go does.
 completion_of() {  # $1 report file — the completion percentage, or empty
   [[ -f "$1" ]] || return 0
   awk -F'|' '
-    $2 ~ /^ *(PASS|FAIL|REVIEW|SKIP|N\/A|DENIED|ERROR) *$/ {
-      v = $2; gsub(/ /, "", v); n = $3 + 0
-      total += n
-      if (v == "PASS" || v == "FAIL" || v == "N/A") final += n
+    $2 ~ /^ *V[0-9]+ *$/ {
+      v = $4; gsub(/[ *]/, "", v)
+      if (v == "PASS" || v == "FAIL" || v == "N/A") { final++; total++ }
+      else if (v == "REVIEW" || v == "SKIP" || v == "DENIED" || v == "ERROR") { total++ }
     }
     END { if (total > 0) print int(final * 100 / total) }
   ' "$1"
 }
 
+# Counted from the per-check rows for the same reason completion_of is: the
+# verdict-count table above them can report zeros over rows that are not.
 outstanding_in() {  # $1 report file — "22 REVIEW, 2 ERROR" or empty
   [[ -f "$1" ]] || return 0
-  awk -F'|' '/^\| (REVIEW|SKIP|ERROR|DENIED) \|/ {
-      gsub(/ /,"",$2); gsub(/ /,"",$3); if ($3+0 > 0) printf "%s%s %s", sep, $3, $2; sep=", " }' "$1"
+  awk -F'|' '
+    $2 ~ /^ *V[0-9]+ *$/ {
+      v = $4; gsub(/[ *]/, "", v)
+      if (v == "REVIEW" || v == "SKIP" || v == "DENIED" || v == "ERROR") n[v]++
+    }
+    END {
+      split("REVIEW SKIP DENIED ERROR", order, " ")
+      for (i = 1; i <= 4; i++) if (n[order[i]] > 0) { printf "%s%d %s", sep, n[order[i]], order[i]; sep = ", " }
+    }
+  ' "$1"
 }
 
 ORG_DIR="gcp-org"
