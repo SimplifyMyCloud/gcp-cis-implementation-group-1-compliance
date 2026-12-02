@@ -11,7 +11,7 @@
 #       report/02-organization/03-manual-process.md
 #       evidence/results/organization.json   read by --review
 #       evidence/run.log  audit.env  targets.txt  iam-inventory.txt
-#     <project-id>/
+#     gcp-projects/<project-id>/
 #       report/03-projects/<project-id>.md
 #       evidence/results/<project-id>.json
 #       evidence/run.log  audit.env  targets.txt
@@ -164,9 +164,22 @@ state_in() {  # $1 target directory — the results JSON inside it
   ls "$1"/evidence/results/*.json 2>/dev/null | head -1 || true
 }
 
+# Recounted from the verdict table, never read from the pack's own "completion
+# N%" header. An interrupted audit can write a header claiming 100% over a table
+# that still holds REVIEW or ERROR rows; trusting the header let such a target
+# read as finished here while rollup.go recounted it and dropped it from every
+# report. The arithmetic is rollup.go percents(): (PASS + N/A + FAIL) over every
+# verdict, truncating, so the two can no longer disagree.
 completion_of() {  # $1 report file — the completion percentage, or empty
   [[ -f "$1" ]] || return 0
-  grep -m1 -oE 'completion [0-9]+%' "$1" 2>/dev/null | grep -oE '[0-9]+' || true
+  awk -F'|' '
+    $2 ~ /^ *(PASS|FAIL|REVIEW|SKIP|N\/A|DENIED|ERROR) *$/ {
+      v = $2; gsub(/ /, "", v); n = $3 + 0
+      total += n
+      if (v == "PASS" || v == "FAIL" || v == "N/A") final += n
+    }
+    END { if (total > 0) print int(final * 100 / total) }
+  ' "$1"
 }
 
 outstanding_in() {  # $1 report file — "22 REVIEW, 2 ERROR" or empty
@@ -301,26 +314,55 @@ fi
 if $DO_INCOMPLETE; then
   cd "$(dirname "$0")"
   [[ -d "$OUT" ]] || die "no results in $OUT — audit something first"
-  total=0; partial=0; rows=""
+  total=0; partial=0; rows=""; noevid=""; nopack=""
   while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     total=$((total + 1))
     rep=$(report_in "$d"); pct=$(completion_of "$rep")
-    [[ "$pct" == 100 ]] && continue
+    if [[ "$pct" == 100 ]]; then
+      # A finished pack with no results JSON is absent from safeguards.md and
+      # safeguards.json — rollup.go reads the pack, compliance-report.go reads
+      # the JSON, so a target can satisfy one and not the other.
+      [[ -n "$(state_in "$d")" ]] && continue
+      noevid+="  $(basename "$d")"$'\n'
+      continue
+    fi
     partial=$((partial + 1))
     rows+=$(printf '%-30s %-11s %-24s %s\n' \
       "$(basename "$d")" "${pct:-?}%" "$(outstanding_in "$rep")" \
       "./run-audit.sh --review $(basename "$d")")$'\n'
   done < <(targets_under "$OUT")
 
-  if [[ "$partial" == 0 ]]; then
+  # Directories carrying neither a pack nor results are no target at all:
+  # targets_under skips them, so without this they are in no count and no report.
+  for d in "$OUT/$PROJ_DIR"/*/; do
+    d="${d%/}"
+    [[ -d "$d" ]] || continue
+    [[ -d "$d/evidence/results" || -d "$d/report" ]] && continue
+    nopack+="  $(basename "$d")"$'\n'
+  done
+
+  if [[ "$partial" == 0 && -z "$noevid" && -z "$nopack" ]]; then
     echo "All $total target(s) at 100%. Nothing excluded from the reports."
     exit 0
   fi
-  echo "$partial of $total target(s) below 100% — excluded from all reports"
-  echo
-  printf '%-30s %-11s %-24s %s\n' TARGET COMPLETION OUTSTANDING 'REVIEW WITH'
-  printf '%s' "$rows"
+  if [[ "$partial" -gt 0 ]]; then
+    echo "$partial of $total target(s) below 100% — excluded from all reports"
+    echo
+    printf '%-30s %-11s %-24s %s\n' TARGET COMPLETION OUTSTANDING 'REVIEW WITH'
+    printf '%s' "$rows"
+  fi
+  if [[ -n "$noevid" ]]; then
+    echo
+    echo "Finished, but no results JSON — absent from the safeguards reports:"
+    printf '%s' "$noevid"
+    echo "  Re-audit these; the evidence was never written, so --review cannot help."
+  fi
+  if [[ -n "$nopack" ]]; then
+    echo
+    echo "No report pack — never audited, counted nowhere:"
+    printf '%s' "$nopack"
+  fi
   exit 0
 fi
 
@@ -550,7 +592,12 @@ if [[ -d "$PACKS/projects" ]]; then
     rm -rf "$d"
     mkdir -p "$d/report/03-projects" "$d/evidence/results"
     [[ -f "$s/01-automated-results.md" ]] && mv "$s/01-automated-results.md" "$d/report/03-projects/$p.md"
-    [[ -f "$s/results.json" ]]            && mv "$s/results.json"            "$d/evidence/results/$p.json"
+    if [[ -f "$s/results.json" ]]; then
+      mv "$s/results.json" "$d/evidence/results/$p.json"
+    else
+      echo "run-audit: $p wrote no results.json — it will be absent from the safeguards reports" >&2
+      BAD=$((BAD + 1))
+    fi
     file_evidence "$d"
     FILED+=("$PROJ_DIR/$p")
   done

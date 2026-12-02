@@ -10,7 +10,15 @@ Compiles every run into one set of reports. Reads what is on disk; calls nothing
 ./run-audit.sh --incomplete
 ```
 
-**Anything listed there is in no report** — not its score, not its findings. Clear it with `--review` first, or accept that it is absent.
+**Anything listed there is in no report** — not its score, not its findings. It reports three ways a target goes missing:
+
+| Listed as | Cause | Fix |
+|---|---|---|
+| below 100% | checks still in REVIEW, SKIP, ERROR or DENIED | `--review` the target |
+| no results JSON | the pack finished but the evidence was never written | re-audit — `--review` cannot help |
+| no report pack | the directory holds neither a pack nor results | re-audit |
+
+The completion figure is recounted from the pack's verdict table, never read from its own `completion N%` header: an interrupted audit can write a header claiming 100% over a table that still holds REVIEW or ERROR rows.
 
 ```bash
 test -f audits/manual-answers.json && echo "interview done"
